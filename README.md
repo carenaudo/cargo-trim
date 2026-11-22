@@ -1,28 +1,15 @@
 # cargo-trim
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org)
 [![OS: Windows | Linux | macOS](https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20%7C%20macOS-blue.svg)](https://github.com/carenaudoplq/cargo-trim)
 
 A fast, lightweight, and cross-platform CLI tool & Cargo plugin to recursively find, analyze, and clean Cargo `target/` build directories across deeply nested project hierarchies. Runs seamlessly on **Windows, Linux, and macOS**.
 
-```text
-PS D:\programacion> cargo trim -n
-🔍 Scanning for Cargo targets in: D:\programacion
-📊 Found 5 potential targets. Analyzing sizes and age in parallel...
-
-┌─ Found Cargo Targets ──────────────────────────────────────────────────────────────┐
-│ Project Path                                                         │ Size         │ Last Active    │
-├──────────────────────────────────────────────────────────────────────┼──────────────┼────────────────┤
-│ D:\programacion\arena\desktop\target                                 │     12.22 GB │ 1 months ago   │
-│ D:\programacion\short-com-PBE\solvers\rust\target                    │      7.38 GB │ 3 days ago     │
-│ D:\programacion\horiReports\hori2rust\target                         │      1.76 GB │ 2 weeks ago    │
-│ D:\programacion\cargo-trim\target                                    │     71.49 MB │ just now       │
-│ D:\programacion\demo\plqdemos\rustplayground\hello_world\target      │      6.00 MB │ 3.3 years ago  │
-└──────────────────────────────────────────────────────────────────────┴──────────────┴────────────────┘
-Total Disk Usage: 21.44 GB across 5 projects
-
-ℹ️  Dry-run active. No files were deleted.
+```powershell
+cargo trim D:\programacion --dry-run
+cargo trim D:\programacion --older 14 --keep-bin --dry-run
+cargo trim --target-dir D:\rust-cache --dry-run --format json
 ```
 
 ---
@@ -55,10 +42,10 @@ Existing tools often struggle with real-world developer workspaces:
 ## ✨ Features
 
 * **Deep Recursive Traversal:** Scans arbitrary directory depths without stopping at parent boundaries.
-* **Parallel Performance:** Multi-threaded size calculations, age detection, and file deletions powered by [Rayon](https://crates.io/crates/rayon).
+* **Parallel Performance:** Parallel analysis and cleanup across independent targets powered by [Rayon](https://crates.io/crates/rayon).
 * **Dual Execution Mode:** Runs directly as `cargo trim` or as a standalone binary `cargo-trim.exe`.
 * **Safe Dry-Run Mode (`-n`):** Inspect targets and potential space savings before making any changes.
-* **Age-Based Filtering (`-d` / `--older`):** Clean only projects that haven't been modified in $N$ days.
+* **Age-Based Filtering (`-d` / `--older`):** Include targets whose newest observed file or target-root modification is at least N days old.
 * **Keep Latest Binaries (`-k` / `--keep-bin`):** Keeps the newest copy of each executable and shared library by filename and modification time within each target architecture, plus installer bundles. Trims other artifacts throughout `debug/`, `release/`, custom profiles, and nested directories.
 * **Self-Protection:** Automatically detects and avoids deleting the directory containing the currently running `cargo-trim` binary.
 
@@ -74,7 +61,7 @@ cargo install --path .
 ```
 
 ### Standalone Executable
-Build an optimized, standalone binary (~580 KB):
+Build an optimized, standalone binary:
 ```bash
 cargo build --release
 # The single binary is located at ./target/release/cargo-trim.exe
@@ -107,7 +94,7 @@ cargo trim -y
 ```
 
 ### 4. Clean Stale Projects Only
-Clean targets for projects not modified in the last 14 days:
+Clean targets whose last observed modification was at least 14 days ago:
 ```bash
 cargo trim -d 14
 ```
@@ -124,38 +111,71 @@ Preview the exact retained paths and estimated reclaimable file size first:
 cargo trim D:\programacion -k -n
 ```
 
-The newest file by modification time wins for each filename across profiles within the same target architecture (host and explicit target directories are kept separate); ties use path order. Outputs stay in their original locations. Windows `.exe`, `.dll`, Unix extensionless executable files, `.so` (including versioned names), `.dylib`, and `.wasm` outputs are recognized. Executables and libraries inside Cargo cache directories (`deps`, `incremental`, `build`, `.fingerprint`, `examples`) or tool caches (`rust-analyzer`, `flycheck*`, `llvm-cov-target`, `nextest`, `criterion`, `tmp`, `doc`, `package`) are not final-output candidates. Sibling shared libraries are also retained alongside selected outputs to avoid mixing runtime dependencies from different builds.
+Use `--keep-bin=all-profiles` to keep final outputs from every profile. With bare `--keep-bin` or `-k`, the newest file by modification time wins for each filename across profiles within the same target architecture (host and explicit target directories are kept separate); ties use path order. Outputs stay in their original locations. Windows `.exe`, `.dll`, Unix extensionless executable files, `.so` (including versioned names), `.dylib`, and `.wasm` outputs are recognized. Executables and libraries inside Cargo cache directories (`deps`, `incremental`, `build`, `.fingerprint`, `examples`) or tool caches (`rust-analyzer`, `flycheck*`, `llvm-cov-target`, `nextest`, `criterion`, `tmp`, `doc`, `package`) are not final-output candidates. Sibling shared libraries are also retained alongside selected outputs to avoid mixing runtime dependencies from different builds.
 
 Installer files (`.msi`, `.msix`, `.msixbundle`, `.appx`, `.appxbundle`, `.dmg`, `.pkg`, `.deb`, `.rpm`, `.AppImage`, `.apk`, `.aab`) and entire `bundle/`, `packager/`, `.app`, `.framework`, and `.bundle` directories, plus top-level `wix/` and `distrib/` directories, are retained, including their resources. Bundles are kept intact rather than deduplicated. Installer and bundle exceptions do not apply inside cache directories. Profiles do not require cache markers, so repeated cleanup and separate Cargo build directories are supported. Other artifacts—including `.pdb`, `.rlib`, `.rmeta`, captures, and old executable copies—are deleted from both debug and release builds. Cargo identification markers are retained. Arbitrary runtime assets outside bundles are not inferred; inspect the preview if your program needs them. Symbolic links outside retained bundles cause planning to stop without deleting files.
 
-Deletion totals count the logical size of successfully removed files, including successes in partially failed targets. They are not measurements of free disk space: hard links (including Cargo output copies in `deps`), compression, and sparse files can change actual space reclaimed. Planning errors stop smart cleanup before deletion; deletion errors are reported while remaining planned files are attempted.
+Size totals count logical file bytes. Actual space reclaimed can differ because of hard links, compression, and sparse files. Deletion totals include successful removals from partially cleaned targets. During a recursive scan, cargo-trim starts analyzing each target as soon as it is verified and waits for all preflight checks before deleting. If discovery or planning fails, it shows the available preview and stops before deletion. During cleanup it reports failures and continues independent planned removals. Stop builds before trimming. Cargo-trim rechecks targets and planned entries for changes it can observe before removing them.
 
 ### 6. Filter by Minimum Size
-Only list or clean targets that occupy more than a specific size in MB:
+List or clean targets whose observed logical size meets a minimum in MiB:
 ```bash
 cargo trim --min-mb 100 -n
 ```
 
 ---
 
-## 📋 CLI Options Reference
+## Target verification and exclusions
 
-```text
-Usage: cargo-trim.exe [OPTIONS] [PATH]
+Automatic cleanup requires a Cargo cache tag with the expected signature and Cargo comment, or a regular `.rustc_info.json` containing Cargo cache data. A directory named `target` beside `Cargo.toml` is shown as unverified when neither marker is valid. To clean a legacy target, name it explicitly and opt in after inspecting its contents.
 
-Arguments:
-  [PATH]                 Root directory to scan (defaults to current directory) [default: .]
+In recursive scans, discovered targets nested inside an unverified target are measured separately. Each file contributes to one target’s size and age filters.
 
-Options:
-  -n, --dry-run          Dry run: Only list discovered targets and calculate space without deleting
-  -y, --yes              Non-interactive: Delete targets without confirmation prompt
-  -d, --older <DAYS>     Filter: Only clean targets inactive/unmodified for at least N days
-  -k, --keep-bin         Keep newest executables/shared libraries and installer bundles;
-                         delete other artifacts
-      --min-mb <MIN_MB>  Only include targets larger than this minimum size in MB [default: 0]
-  -h, --help             Print help
-  -V, --version          Print version
+```powershell
+cargo trim --target-dir .\legacy-project\target --allow-unverified --dry-run
 ```
+
+Use `--target-dir` for custom Cargo output directories. Repeat it to select multiple directories, or pass a positional root to scan recursively. Repeat `--exclude` to leave directories and their descendants untouched, including folders within a selected target. Relative paths resolve from the working directory. Excluded files do not count toward size or age filters.
+
+Full cleanup preserves Cargo markers when an exclusion keeps the target directory or when artifact removal fails. This lets a later run find the target again. When the entire directory is scheduled for removal, cargo-trim removes its markers after the other entries.
+
+```powershell
+cargo trim D:\projects --exclude D:\projects\archive --exclude D:\projects\game\target\assets --dry-run
+```
+
+## Scanning a spinning hard drive
+
+`--io hdd` finishes discovery before measuring targets, then measures and cleans one target at a time. This reduces competing disk access when several targets share one mechanical drive. Performance depends on the drive and the directory layout.
+
+```powershell
+cargo trim D:\projects --io hdd --dry-run
+```
+
+## CLI options
+
+| Option | Effect |
+|---|---|
+| `[PATH]` | Scan recursively from this root. Defaults to the current directory. |
+| `-n`, `--dry-run` | Preview without deleting. Takes precedence over `--yes`. |
+| `-y`, `--yes` | Run without the confirmation prompt. |
+| `-d DAYS`, `--older DAYS` | Include targets last modified at least this many days ago. |
+| `-k`, `--keep-bin[=MODE]` | Keep final outputs and installer bundles. Modes are `newest` (default) and `all-profiles`. |
+| `--min-mb N` | Include targets at or above this many MiB of observed logical file size. |
+| `--target-dir PATH` | Select a Cargo output directory explicitly. Repeatable and mutually exclusive with `[PATH]`. |
+| `--allow-unverified` | Allow cleanup of an explicit legacy `target` beside `Cargo.toml`. Requires `--target-dir`. |
+| `--exclude PATH` | Preserve a directory and its descendants. Repeatable. |
+| `--io MODE` | Use `parallel` (default) or `hdd` for one filesystem phase and target at a time. |
+| `--format text\|json` | Choose the report format. JSON requires `--dry-run` or `--yes`. |
+| `-h`, `--help` | Show all CLI options. |
+| `-V`, `--version` | Show the cargo-trim version. |
+
+## Automation and exit codes
+
+`--format json` writes one report to stdout. Schema version `1` includes full target paths, eligibility, status, observed and estimated removable logical bytes, bytes actually removed, and errors. In keep-bin mode it also lists retained paths. Diagnostics go to stderr. Paths that cannot be represented as UTF-8 appear with replacement characters in the report.
+
+- `0` for a successful preview or cleanup, no matches, or a declined prompt.
+- `1` for a filesystem failure, failed preflight, or incomplete cleanup.
+- `2` for invalid CLI arguments.
 
 ---
 
