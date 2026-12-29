@@ -479,6 +479,24 @@ fn keep_bin_modes_preserve_bundles_libraries_installers_and_target_architectures
     assert_eq!(repeated["removed_bytes"], 0);
 }
 
+/// Runs a freshly copied executable. A process forked by a parallel test can
+/// briefly inherit the copy's write handle, and Unix refuses to run the file
+/// until that handle closes, so retry that one error for a bounded time.
+fn output_when_ready(command: &mut Command) -> Output {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match command.output() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => return result.unwrap(),
+        }
+    }
+}
+
 #[test]
 fn cancel_prompt_preserves_the_target_and_self_protection_precedes_estimation() {
     let fixture = Fixture::new();
@@ -499,11 +517,11 @@ fn cancel_prompt_preserves_the_target_and_self_protection_precedes_estimation() 
     let executable = target.join(Path::new(BINARY).file_name().unwrap());
     fs::copy(BINARY, &executable).unwrap();
     let result = report(
-        Command::new(executable)
-            .current_dir(&fixture.0)
-            .args(["-y", "--format", "json"])
-            .output()
-            .unwrap(),
+        output_when_ready(
+            Command::new(executable)
+                .current_dir(&fixture.0)
+                .args(["-y", "--format", "json"]),
+        ),
         0,
     );
     assert_eq!(result["targets"][0]["status"], "protected");
