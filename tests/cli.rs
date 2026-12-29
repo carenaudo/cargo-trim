@@ -337,7 +337,14 @@ fn unicode_paths_render_and_native_paths_reach_the_parser() {
     {
         use std::os::unix::ffi::OsStrExt;
         let path = OsStr::from_bytes(b"non-utf8-\xff");
-        fs::create_dir(fixture.0.join(path)).unwrap();
+        // macOS refuses to create names that are not UTF-8. The path must still
+        // get past the parser (exit code 2) and be reported as unusable (1).
+        let expected_code = if cfg!(target_os = "macos") {
+            1
+        } else {
+            fs::create_dir(fixture.0.join(path)).unwrap();
+            0
+        };
         report(
             fixture.run([
                 path,
@@ -345,7 +352,7 @@ fn unicode_paths_render_and_native_paths_reach_the_parser() {
                 OsStr::new("--format"),
                 OsStr::new("json"),
             ]),
-            0,
+            expected_code,
         );
     }
 }
