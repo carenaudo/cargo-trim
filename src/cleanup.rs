@@ -670,7 +670,7 @@ fn is_executable(path: &Path, meta: &Metadata) -> bool {
     #[cfg(unix)]
     {
         use cap_std::fs::PermissionsExt;
-        return path.extension().is_none() && meta.permissions().mode() & 0o111 != 0;
+        path.extension().is_none() && meta.permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
     {
